@@ -1,0 +1,21 @@
+# Pinned; every version verified to exist on PyPI on 2026-11-21.
+# Resolved for Python 3.11 and 3.12 (both CI-tested locally on 3.12.10).
+# Rationale for each pin is in README.md ("Dependency pins").
+
+# --- UI ---
+gradio==5.49.1
+
+# --- Retrieval / vector store ---
+chromadb==1.5.9
+fastembed==0.9.1
+onnxruntime==1.23.2
+rank-bm25==0.2.2
+numpy==2.2.6
+
+# --- Data / validation / HTTP ---
+pydantic==2.11.10
+PyYAML==6.0.4
+requests==2.34.2
+beautifulsoup4==4.15.0
+lxml==6.1.3
+python-dotenv==1.2.4

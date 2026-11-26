@@ -1,0 +1,97 @@
+# EU AI Act & GDPR Legal RAG Auditor — runtime configuration
+# Everything tunable lives here; no secrets (the API key is read from .env / Space secret).
+
+app:
+  name: "EU AI Act & GDPR Legal RAG Auditor"
+  max_input_chars: 4000          # hard cap on user text (Q&A and Audit)
+  rate_limit_per_minute: 6       # per client, in-process sliding window
+  rate_limit_per_hour: 40
+  # Required closing line of every UI/API response (see qa.py, app.py).
+  disclaimer: "Automated first-pass triage based on the indexed text of Regulation (EU) 2024/1689 and Regulation (EU) 2016/679. Not legal advice. Verify with a qualified professional and the official Journal."
+
+llm:
+  base_url: "https://openrouter.ai/api/v1"
+  api_key_env: "OPENROUTER_API_KEY"
+  models_url: "https://openrouter.ai/api/v1/models"
+  # Free-tier only: an ID must end in ":free" AND have prompt+completion price "0"
+  # in the live /models payload. qa.py re-validates this list at startup and
+  # appends any newer zero-price models after the curated ones.
+  require_suffix: ":free"
+  require_zero_price: true
+  # Ordered fallback list, ranked by (a) structured-output support, (b) context
+  # length, (c) text-only output. Verified against the live catalogue 2026-11-21.
+  model_fallback:
+    - "baidu/ernie-5.5-flash-preview:free"        # 1,024,000 ctx, structured_outputs
+    - "nvidia/nemotron-3-ultra-550b-a55b:free"    # 1,000,000 ctx, reasoning
+    - "nvidia/nemotron-3.5-lightning:free"        # 1,000,000 ctx, fast tier
+    - "inclusionai/ling-3.2-flash:free"           # 1,048,576 ctx
+    - "recursive/flint-v1.0:free"                 #   262,144 ctx, response_format
+    - "google/gemma-4-31b-it:free"                #   262,144 ctx
+    - "liquid/lfm-3-1.7b:free"                    #   262,144 ctx, small last resort
+  # Judge models for eval.py, tried before model_fallback and skipping any
+  # model under test. Ranked by measured reliability on short JSON prompts:
+  # nemotron-3.5-lightning spends ~550 reasoning tokens on a one-line reply and
+  # returned empty judge JSON, and gemma was upstream-rate-limited on every try.
+  judge_fallback:
+    - "recursive/flint-v1.0:free"
+    - "inclusionai/ling-3.2-flash:free"
+    - "nvidia/nemotron-3-ultra-550b-a55b:free"
+    - "baidu/ernie-5.5-flash-preview:free"
+  timeout_seconds: 90
+  max_retries: 2                 # per model, then fall through
+  backoff_base_seconds: 2.0      # exponential + jitter on 429/5xx
+  temperature: 0.1
+  # Every curated free model is a reasoning model, and hidden reasoning tokens
+  # are billed against max_tokens. Too small a budget returns an empty answer
+  # with finish_reason="length" (measured: 550 reasoning tokens for a one-line
+  # answer). qa.py retries such a model once with double the budget, up to
+  # max_tokens_ceiling; raise these only if you see "truncated at ... tokens".
+  max_tokens: 1600               # answer (~200 words by prompt) + reasoning headroom
+  max_tokens_ceiling: 4000       # hard stop for the one-shot budget escalation
+
+embeddings:
+  model: "BAAI/bge-small-en-v1.5"
+  dimensions: 384
+  batch_size: 32
+
+retrieval:
+  top_k: 6
+  dense_k: 20
+  bm25_k: 20
+  rrf_k: 60                      # reciprocal rank fusion constant
+  reference_boost: 3.0           # score bonus for explicitly cited articles/annexes
+  title_boost: 1.5               # bonus when query words match the article heading
+  chunk_max_chars: 1400           # long article paragraphs are split at this size
+  audit_top_k: 3                 # chunks from the description's own sentences
+  audit_probe_k: 2               # chunks per triggered topic probe (breadth over depth)
+  audit_max_chunks: 14           # total context budget for an audit
+
+audit:
+  min_description_chars: 60      # shorter than this: ask, do not analyse
+  max_repair_attempts: 1         # one JSON repair, then fail honestly
+
+corpus:
+  retrieved_at: "2026-11-25"   # date data/raw/ was last downloaded (see data/SOURCES.md)
+  documents:
+    - regulation: AI_ACT
+      celex: "32024R1689"
+      title: "Regulation (EU) 2024/1689 (Artificial Intelligence Act)"
+      # Official Publications Office (CELLAR) XHTML manifestation. EUR-Lex's
+      # /legal-content/ HTML endpoint returns HTTP 202 with an empty body to
+      # scripted clients, so we fetch the same official text from CELLAR.
+      fetch_url: "http://publications.europa.eu/resource/cellar/dc8116a1-3fe6-11ef-865a-01aa75ed71a1.0006.03/DOC_1"
+      source_url: "https://eur-lex.europa.eu/eli/reg/2024/1689/oj/eng"
+      local_file: "data/raw/ai_act.xhtml"
+    - regulation: GDPR
+      celex: "32016R0679"
+      title: "Regulation (EU) 2016/679 (General Data Protection Regulation)"
+      fetch_url: "http://publications.europa.eu/resource/cellar/3e485e15-11bd-11e6-ba9a-01aa75ed71a1.0006.03/DOC_1"
+      source_url: "https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng"
+      local_file: "data/raw/gdpr.xhtml"
+
+paths:
+  chunks: "data/chunks.jsonl"
+  chroma_dir: "data/chroma"
+  collection: "legal_chunks"
+  eval_golden: "eval/golden.jsonl"
+  eval_failures: "eval/failures.md"
